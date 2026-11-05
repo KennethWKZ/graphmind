@@ -8,11 +8,12 @@ use std::fs;
 const SKILL_CONTENT: &str = r#"---
 name: gm
 description: >
-  Code intelligence via the graphmind CLI, for a /gm <query> the user types:
-  find symbols, trace callers, view dependencies, file outlines, impact analysis.
-  When the graphmind MCP tools (gm_search, gm_fn, gm_outline...) are available,
-  call them directly instead of this skill. Also answers questions about a
-  registered project from outside it (with --slug).
+  Code intelligence via graphmind, for a /gm <query> the user types: callers and
+  callees of a symbol, blast radius, dependencies, file outlines, and searches with
+  no names to grep for, in any graphmind-registered project; also answers questions
+  about a registered project from outside it (with --slug). When the graphmind MCP
+  tools (gm_fn, gm_search...) are available, call them directly instead of this
+  skill. For exact strings, config values and routes, rg then Read is the right tool.
 allowed-tools: Bash, Read
 ---
 
@@ -80,7 +81,7 @@ Outside a registered project:
 
 Every command above takes `--slug` except `graphmind list` and `graphmind cross query`, which span all projects. A slug that isn't registered fails with "Project '<slug>' is not registered (see `graphmind list`)". `graphmind diff-impact` reads the git changes of the current directory, so it only works from inside the project's checkout.
 
-When a registered project matches the question, never fall back to grep or find across unrelated folders.
+When a registered project matches the question, stay in that project: `--slug <project>` for callers, blast radius, vague searches and memory, and `rg` in its path (from `graphmind list`) for exact strings. Don't search unrelated folders.
 
 ## Execution
 
