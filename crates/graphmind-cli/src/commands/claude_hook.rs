@@ -10,16 +10,14 @@ use std::path::PathBuf;
 // update/announcement checks (`Background` in main.rs). Every script uses `graphmind which`
 // (config only) to decide whether the cwd is a registered project.
 const PRE_TOOL_HOOK: &str = r#"#!/usr/bin/env bash
-# graphmind PreToolUse hook — route code exploration to graphmind
-# - A grep/rg/ugrep/ag/Grep search for a code symbol the graph knows is DENIED, every time, with
-#   where graphmind has it and the tool to use. Each simple command of a Bash command line is
-#   checked (quotes respected, `$(…)` included); only search PATTERNS are classified. Left to
-#   grep: string literals and code fragments, counting searches, config/log/doc targets,
-#   third-party or scratch folders, and names the graph doesn't hold (fields, library calls,
-#   code written since the last build).
-#   Escape hatch: `# graphmind-tried` appended to a command, or `|graphmind-tried` appended to a
-#   Grep tool pattern. `echo nudge > ~/.graphmind/search-hook-mode` turns the denial into a
-#   reminder, `off` into nothing.
+# graphmind PreToolUse hook — routes code questions to graphmind where it answers better
+# - A grep/rg/ugrep/ag/Grep search for a code symbol the graph knows gets a reminder (once per
+#   symbol per session) of where graphmind has it, for callers, callees and blast radius. Each simple
+#   command of a Bash command line is checked (quotes respected, `$(…)` included); only search
+#   PATTERNS are classified. rg then Read stays right for exact strings and reading code.
+#   `echo deny > ~/.graphmind/search-hook-mode` turns the reminder into a denial (escape hatch:
+#   `# graphmind-tried` appended to a command, `|graphmind-tried` to a Grep tool pattern);
+#   `off` turns the hook off.
 # - Other searches (find, Glob, Explore agents, symbol-looking greps the graph can't answer):
 #   a reminder, once per session.
 # - Read of a large source file without offset/limit: a reminder, once per file (max 5/session).
@@ -274,8 +272,8 @@ STATE_DIR="$HOME/.graphmind/hook-state/${SESSION_ID:-default}"
 mkdir -p "$STATE_DIR"
 MODE=$(cat "$HOME/.graphmind/search-hook-mode" 2>/dev/null | tr -d '[:space:]')
 [ "$MODE" = off ] && exit 0
-
-TOOLS="gm_search (find by name or intent), gm_fn (source + callers + callees), gm_outline (file structure), gm_query, gm_who_calls_chain, gm_fn_impact (blast radius)"
+# Fork default: remind, never deny, unless the mode file says deny.
+[ "$MODE" = deny ] || MODE=nudge
 
 context() {
   jq -n --arg msg "$1" '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": $msg}}'
@@ -288,8 +286,13 @@ case "$KIND" in
     else
       RETRY="re-run the command with \`# graphmind-tried\` appended"
     fi
-    REASON="⚡ This project is graphmind-indexed, and graphmind already knows this symbol:"$'\n'"$FOUND""Use gm_fn <name> for its source + callers + callees (gm_query for callers only, gm_fn_impact for the blast radius, gm_search to explore around it) instead of grep. Grep stays right for string literals, config values, env vars, logs and non-code files. If graphmind can't answer, $RETRY."
+    REASON="⚡ This project is graphmind-indexed, and graphmind knows this symbol:"$'\n'"$FOUND""rg then Read is fine for reading it. For its callers, callees or blast radius, gm_fn <name> gives source + callers + callees in one call (gm_who_calls_chain for how it is reached, gm_fn_impact for the blast radius, gm_search to explore around it)."
+    [ "$MODE" = deny ] && REASON="$REASON If graphmind can't answer, $RETRY."
     if [ "$MODE" = nudge ]; then
+      # Once per symbol per session: the same lookup again gets nothing.
+      KEY=$(printf '%s' "$FOUND" | cksum | tr -d ' ')
+      grep -qxF "$KEY" "$STATE_DIR/symbol-nudged" 2>/dev/null && exit 0
+      echo "$KEY" >> "$STATE_DIR/symbol-nudged"
       context "$REASON"
     else
       jq -n --arg r "$REASON" '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": $r}}'
@@ -298,7 +301,7 @@ case "$KIND" in
   search)
     [ -f "$STATE_DIR/nudged" ] && exit 0
     touch "$STATE_DIR/nudged"
-    context "⚡ This project is graphmind-indexed. For code exploration use the graphmind MCP tools first: $TOOLS. Grep/find only for string literals, config values and non-code files. Sub-agents: tell them to use these tools too."
+    context "⚡ This project is graphmind-indexed. rg then Read is right for exact strings, config values and routes. For callers, callees or blast radius of a symbol, use gm_fn or gm_who_calls_chain; for a vague search with no names to grep for, gm_search. Sub-agents: pass this routing on."
     ;;
   read)
     SEEN="$STATE_DIR/read-nudged"
@@ -369,7 +372,7 @@ PRIORITY_MEM=$(graphmind memory list --priority --limit 20 --max-chars 250 2>/de
 # Recent memories that are not already in the priority list
 RECENT_MEM=$(graphmind memory list --limit 10 --max-chars 200 2>/dev/null | grep -v "^>>" | grep -v "^$" | grep -v "★" | head -5)
 
-MSG="[graphmind] Project indexed. Code exploration goes through the graphmind MCP tools, before grep, Read of whole files or Explore agents:${NL}- gm_search: find a symbol by name or intent${NL}- gm_fn: one symbol's source + callers + callees; gm_outline: a file's structure${NL}- gm_fn_impact / gm_who_calls_chain: blast radius before changing a function; gm_diff_impact: impact of the current diff before a commit or PR${NL}Grep stays right for string literals, config values, env vars and logs. When you delegate code work to a sub-agent, tell it to use these tools.${NL}${NL}Project status:${NL}$STATUS${NL}${NL}Structure:${NL}$MAP"
+MSG="[graphmind] Project indexed and ready. Use the cheapest tool for the question: rg then Read for exact strings; gm_fn / gm_who_calls_chain for callers and blast radius; gm_search for a vague search with no names; gm_deps, gm_map, gm_outline for structure.${NL}${NL}Project status:${NL}$STATUS${NL}${NL}Structure:${NL}$MAP"
 
 if [ -n "$PRIORITY_MEM" ]; then
   MSG="$MSG${NL}${NL}★ Priority context (always active):${NL}$PRIORITY_MEM"
@@ -379,7 +382,7 @@ if [ -n "$RECENT_MEM" ]; then
   MSG="$MSG${NL}${NL}Recent memories:${NL}$RECENT_MEM"
 fi
 
-MSG="$MSG${NL}${NL}Memory: save a durable decision, convention or bug with gm_memory_add when one emerges (not task progress); when the user corrects a decision, update its fact (gm_memory_update). Priority only for the few facts every session needs. Recall via gm_memory_search."
+MSG="$MSG${NL}${NL}Memory: save a decision, pattern, convention or bug when it is decided or found, and only if a future session needs it: one fact with the exact identifiers someone would search for (graphmind memory add '<fact>' --type <type> --tags <tag> <tag>). Rewrite or delete a fact that changed (graphmind memory update <id> --content '<new text>'); never add a contradicting one. --priority only for the few facts every session needs. Recall: graphmind memory search or gm_memory_search."
 
 if [ ${#MSG} -gt $MAX_CHARS ]; then
   MSG="${MSG:0:$MAX_CHARS}${NL}[graphmind: cut to fit the hook output limit]"
@@ -917,14 +920,14 @@ mod memory_advice_tests {
     /// memory-saving advice: the 10-prompt checkpoint pushed saves nobody asked for.
     #[test]
     fn hooks_keep_priority_for_few_facts_and_brief_on_updates() {
-        assert!(SESSION_START_HOOK.contains("Priority only for the few facts"));
-        assert!(SESSION_START_HOOK.contains("gm_memory_update"));
+        assert!(SESSION_START_HOOK.contains("--priority only for the few facts every session needs"));
+        assert!(SESSION_START_HOOK.contains("memory update"));
         for advice in ["gm_memory_add", "gm_session_analyze", "checkpoint"] {
             assert!(!USER_PROMPT_HOOK.contains(advice), "prompt hook mentions {advice}");
         }
     }
 
-    /// Every channel routes code exploration to the MCP tools; none sends agents to the skill.
+    /// Every channel names the MCP tools for the questions they answer; none sends agents to the skill.
     #[test]
     fn hooks_route_to_mcp_tools() {
         for script in [PRE_TOOL_HOOK, SESSION_START_HOOK] {

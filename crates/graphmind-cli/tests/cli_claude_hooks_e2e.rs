@@ -201,6 +201,8 @@ fn search_hook_routes_code_searches() {
     env.run_ok(&["build", "hooks-test"]); // the refusal needs a built graph
     let project = env.fixture_path();
     env.run_ok(&["install", "hook-claude"]);
+    // Fork: the table checks the classification, so it runs in deny mode (the default reminds).
+    std::fs::write(env.home.path().join(".graphmind/search-hook-mode"), "deny\n").unwrap();
     let bash = |c: &str| json!({"tool_name": "Bash", "tool_input": {"command": c}});
     // Symbols of the fixture's graph: validateAddress, sanitizeInput, handleGetBalance (TS),
     // create_wallet, persist_wallet (Rust), WalletService. fetchInBatches is in no graph.
@@ -276,39 +278,43 @@ fn search_hook_routes_code_searches() {
     }
 }
 
-/// A symbol grep is refused every time, not once per session, while the reminder for other
-/// searches stays once per session. `nudge` in ~/.graphmind/search-hook-mode turns the refusal
-/// into a reminder.
+/// Fork default: a symbol grep gets a reminder that says where graphmind has the symbol, once per
+/// symbol per session, never a refusal; the reminder for other searches stays once per session.
+/// `deny` in ~/.graphmind/search-hook-mode refuses it every time; `off` turns the hook off.
 #[test]
-fn symbol_grep_is_refused_every_time_unless_nudge_mode() {
+fn symbol_grep_is_reminded_once_unless_deny_mode() {
     if std::process::Command::new("jq").arg("--version").output().is_err() {
         return; // the hooks need jq
     }
     let env = CliTestEnv::new();
     current_setup(&env);
-    env.run_ok(&["build", "hooks-test"]); // the refusal needs a built graph
+    env.run_ok(&["build", "hooks-test"]); // the symbol lookup needs a built graph
     let project = env.fixture_path();
     env.run_ok(&["install", "hook-claude"]);
     let symbol = json!({"tool_name": "Bash", "tool_input": {"command": "rg validateAddress src"}, "session_id": "same"});
     let other = json!({"tool_name": "Glob", "tool_input": {"pattern": "**/*.rs"}, "session_id": "same"});
-    for _ in 0..3 {
-        assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Deny);
-    }
+    let out = run_hook(&env, "graphmind-search.sh", &project, &symbol);
+    assert_eq!(outcome(&out), Outcome::Remind);
+    // The reminder says where graphmind has the symbol, and never asks for an escape marker.
+    assert!(out.contains("`validateAddress` (") && out.contains("validator.ts:"), "{out}");
+    assert!(!out.contains("graphmind-tried"), "{out}");
+    assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Nothing, "once per symbol");
+    let fresh = json!({"tool_name": "Bash", "tool_input": {"command": "rg validateAddress src"}, "session_id": "fresh"});
+    assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &fresh)), Outcome::Remind, "new session");
     assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &other)), Outcome::Remind);
     assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &other)), Outcome::Nothing);
 
+    let mode = env.home.path().join(".graphmind/search-hook-mode");
+    std::fs::write(&mode, "deny\n").unwrap();
+    for _ in 0..3 {
+        assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Deny);
+    }
     // The refusal tells the Grep tool how to get through: it has no command to append a comment to.
     let grep_tool = json!({"tool_name": "Grep", "tool_input": {"pattern": "validateAddress"}, "session_id": "same"});
     let out = run_hook(&env, "graphmind-search.sh", &project, &grep_tool);
     assert_eq!(outcome(&out), Outcome::Deny);
-    // The refusal says where graphmind has the symbol, so the agent needs no search turn.
-    assert!(out.contains("`validateAddress` (") && out.contains("validator.ts:"), "{out}");
     assert!(out.contains("|graphmind-tried"), "{out}");
     assert!(!out.contains("# graphmind-tried"), "{out}");
-
-    let mode = env.home.path().join(".graphmind/search-hook-mode");
-    std::fs::write(&mode, "nudge\n").unwrap();
-    assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Remind);
     std::fs::write(&mode, "off\n").unwrap();
     assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Nothing, "off");
 }
@@ -325,6 +331,7 @@ fn symbol_grep_runs_until_the_graph_is_built() {
     let project = env.fixture_path();
     env.run_ok(&["install", "hook-claude"]);
     let symbol = json!({"tool_name": "Bash", "tool_input": {"command": "rg validateAddress src"}, "session_id": "unbuilt"});
+    std::fs::write(env.home.path().join(".graphmind/search-hook-mode"), "deny\n").unwrap();
     assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Remind);
     env.run_ok(&["build", "hooks-test"]);
     assert_eq!(outcome(&run_hook(&env, "graphmind-search.sh", &project, &symbol)), Outcome::Deny);
