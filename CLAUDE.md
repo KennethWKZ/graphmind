@@ -44,16 +44,33 @@ curl -fsSL https://raw.githubusercontent.com/aouicher/graphmind/main/scripts/ins
 - No `Co-Authored-By: Claude …` or `Claude-Session:` trailers in commit messages.
 - No "Generated with Claude Code" line or session link in PR descriptions or comments.
 
-<!-- graphmind:start -->
+<!-- GM:START -->
+<!-- GM:VERSION:0.3.7 -->
+
+## Code exploration and memory (graphmind)
+
+Use the cheapest tool that answers the question; no tool has to come first.
+
+1. "Why is it like this / did we already decide this": search memory (`graphmind memory search "<terms>"` or `gm_memory_search`) and the repo's ADRs before reading code.
+2. Exact strings, config values, env vars, routes, migrations: `rg` (or the Grep tool), then Read.
+3. A vague "where is the thing that does X", with no names to search for: `gm_search` (or `/gm <query>`), then Read.
+4. Callers, callees or blast radius of one symbol: `gm_fn` (`/gm-fn <symbol>`) or `gm_who_calls_chain`, then Read what you'll edit.
+5. Memory and code disagree: say so and show both; don't silently pick one.
+
+Pass `project=<slug>` to `gm_*` tools, spelled as `graphmind list` shows it; in a git worktree, pass the checkout's absolute path. Graph answers reflect the last build: run `graphmind build` before querying uncommitted changes.
+
+Outside a registered project (`graphmind which` prints nothing and exits with code 1), use `/gm` for questions about a registered project: it lists the registered projects (`graphmind list`) and targets the one the question is about with `--slug`. For a question about the current folder when it is not registered, use your normal tools (and suggest `graphmind init` to index it).
+
+Memory: save when something is decided or discovered, and only what helps a future session (no task details or temporary state). In a registered project, facts about it stay project-scoped (no `--global`); outside one, save with `--slug <project>` when the fact is about that project; `--global` is for cross-project facts. One fact per entry, under about 600 characters, with the exact identifiers someone would search for (paths, function, config and command names, ticket ids) in the text and the tags:
+`graphmind memory add "<fact>" --type decision|pattern|convention|bug --tags <tag> <tag>` (the fact goes before `--tags`, which takes several values).
+When a fact changes, rewrite it (`graphmind memory update <id> --content "<new text>"`) or delete it; never add a contradicting one next to it. Use `--priority` only for the few facts every session needs. A decision recorded in the repo (an ADR) needs no memory copy.
 
 ## graphmind
 
-Last build: 2026-05-01 | 934 symbols | 2246 edges | 131 files
-Languages: rust (92), typescript (20), toml (9), markdown (3), bash (2), ruby (1), python (1), html (1), go (1), css (1)
+Last build: 2026-11-05 | 2631 symbols | 7438 edges | 221 files
+Languages: rust (175), typescript (22), toml (10), markdown (5), bash (4), python (2), ruby (1), html (1), go (1)
 MCP: `graphmind mcp` (stdio)
 
-### MANDATORY: use graphmind for ALL code exploration
-NEVER use grep/find/ls/Glob to search code. Use graphmind MCP tools:
 
 | Need | MCP tool | CLI equivalent |
 |------|----------|----------------|
@@ -65,14 +82,13 @@ NEVER use grep/find/ls/Glob to search code. Use graphmind MCP tools:
 | Git diff impact | `gm_diff_impact` | `graphmind diff-impact` |
 | Project overview | `gm_map` | `graphmind map` |
 | File outline | `gm_outline` | `graphmind outline <file>` |
+| Raw file content | `gm_file` | `graphmind file <file>` |
 | Who calls chain | `gm_who_calls_chain` | — |
 | Dead code | `gm_dead_code` | — |
 | Cross-project | `gm_cross_query` | `graphmind cross query` |
 | Memory search | `gm_memory_search` | `graphmind memory search` |
 
-Only fall back to grep/find for: string literals, config values, non-code patterns.
-
 ### Rebuild when
 Structural changes, new modules, after merge.
 Command: `graphmind build`
-<!-- graphmind:end -->
+<!-- GM:END -->
