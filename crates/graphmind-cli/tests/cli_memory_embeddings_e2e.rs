@@ -65,6 +65,11 @@ fn start_mock() -> (Arc<Mock>, String) {
 
 /// Point embeddings at the mock (`mode: openai` with a local base URL).
 fn use_mock(env: &CliTestEnv, url: &str) {
+    use_mock_with(env, url, None);
+}
+
+/// Like `use_mock`, with `memory.embed` set when `embed` is given.
+fn use_mock_with(env: &CliTestEnv, url: &str, embed: Option<bool>) {
     let path = env.home.path().join(".graphmind/config.json");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut config = serde_json::to_value(graphmind_config::config::GlobalConfig::default()).unwrap();
@@ -75,6 +80,9 @@ fn use_mock(env: &CliTestEnv, url: &str) {
         "api_keys": { "openai": "test-key" },
         "request_timeout_secs": 5,
     });
+    if let Some(embed) = embed {
+        config["memory"] = serde_json::json!({ "embed": embed });
+    }
     std::fs::write(&path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
 }
 
@@ -214,4 +222,32 @@ fn reindex_reports_failures_and_exits_1() {
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("0 embedded") && stdout.contains("1 failed"), "{stdout}");
+}
+
+/// `memory.embed: false` keeps memory text on the machine: add and update send nothing to the
+/// provider, and reindex sends nothing and deletes the vectors earlier runs stored.
+#[test]
+fn memory_embed_false_sends_nothing_and_reindex_purges() {
+    let env = CliTestEnv::new();
+    let (mock, url) = start_mock();
+    use_mock(&env, &url);
+    add(&env, "stored while memory embedding was on");
+    assert_eq!(vectors(&env).len(), 1);
+
+    use_mock_with(&env, &url, Some(false));
+    let before = mock.texts.load(Ordering::SeqCst);
+    let id = add(&env, "saved with memory embedding off");
+    env.run_ok(&["memory", "update", &id, "--content", "edited with memory embedding off"]);
+    assert_eq!(mock.texts.load(Ordering::SeqCst), before, "add and update must not reach the provider");
+
+    let dry = env.run_ok(&["memory", "reindex", "--dry-run"]);
+    assert!(dry.contains("1 stored memory vectors to delete"), "{dry}");
+    assert_eq!(vectors(&env).len(), 1, "a dry run deletes nothing");
+
+    let out = env.run_ok(&["memory", "reindex"]);
+    assert!(out.contains("1 stored memory vectors deleted"), "{out}");
+    assert_eq!(mock.texts.load(Ordering::SeqCst), before, "reindex must not reach the provider");
+    assert!(vectors(&env).is_empty());
+    let bytes = std::fs::read(db(&env)).unwrap();
+    assert!(!bytes.windows(14).any(|w| w == b"stored while m"), "purged text must not stay in free pages");
 }
