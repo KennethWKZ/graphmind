@@ -229,3 +229,16 @@ fn memory_update_refuses_empty_content() {
     assert_eq!(entry["content"], content);
     assert_eq!(entry["tags"], serde_json::json!(["keep"]));
 }
+
+/// `memory add` with empty or whitespace-only content fails and saves nothing.
+#[test]
+fn memory_add_refuses_empty_content() {
+    let env = CliTestEnv::new();
+    for blank in ["", "   ", "\n\t"] {
+        let out = env.run(&["memory", "add", blank, "--global", "--tags", "t"]);
+        assert!(!out.status.success(), "blank content {blank:?} must fail");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("nothing to save"), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let raw = std::fs::read_to_string(env.home.path().join(".graphmind/memory/global.jsonl")).unwrap_or_default();
+    assert!(raw.trim().is_empty(), "nothing saved: {raw}");
+}
