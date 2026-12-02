@@ -117,6 +117,20 @@ pub fn forget_memories(db_path: &Path, ids: &[String]) -> usize {
     EmbeddingStore::open(db_path).and_then(|s| s.delete_symbols(ids)).unwrap_or(0)
 }
 
+/// Delete every memory vector and compact the file, for `memory.embed: false`: what earlier
+/// builds stored keeps the memories' text. Opens nothing when the file doesn't exist. Returns the
+/// rows deleted.
+pub fn purge_memories(db_path: &Path) -> rusqlite::Result<usize> {
+    if !db_path.exists() {
+        return Ok(0);
+    }
+    let store = EmbeddingStore::open(db_path)?;
+    let ids: Vec<String> = store.all()?.into_iter().filter(|r| r.symbol_kind == "memory").map(|r| r.symbol_name).collect();
+    let n = store.delete_symbols(&ids)?;
+    store.compact()?;
+    Ok(n)
+}
+
 /// What `reindex_memories` found and did. Counts only: never entry text.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MemoryReindexReport {
@@ -493,6 +507,23 @@ mod reindex_memories_tests {
         assert!(reindex_memory(&db, &Fake, "current", "text"));
         let report = reindex_memories(&db, &Fake, &entries(&[("current", "text")]), true, ReindexOptions { all: true, ..RUN }).unwrap();
         assert_eq!((report.missing, report.stale, report.embedded), (0, 0, 1));
+    }
+
+    /// Purging deletes every memory row, compacts, and creates no file when there is none.
+    #[test]
+    fn purge_memories_deletes_all_rows_and_compacts() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("memory.db");
+        assert_eq!(purge_memories(&db).unwrap(), 0);
+        assert!(!db.exists());
+        for i in 0..20 {
+            assert!(reindex_memory(&db, &Fake, &format!("m{i}"), &"private memory text ".repeat(30)));
+        }
+        assert_eq!(purge_memories(&db).unwrap(), 20);
+        assert!(rows(&db).is_empty());
+        assert_eq!(EmbeddingStore::open(&db).unwrap().free_pages().unwrap(), 0);
+        let bytes = std::fs::read(&db).unwrap();
+        assert!(!bytes.windows(14).any(|w| w == b"private memory"), "purged text must not stay in free pages");
     }
 
     /// Deleted entries lose their rows; a missing file isn't created.
