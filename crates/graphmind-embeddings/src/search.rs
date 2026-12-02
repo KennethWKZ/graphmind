@@ -122,6 +122,9 @@ pub fn forget_memories(db_path: &Path, ids: &[String]) -> usize {
 pub struct MemoryReindexReport {
     /// Entries with no vector.
     pub missing: usize,
+    /// Entries with empty (or whitespace-only) text: skipped, since providers refuse empty input
+    /// and one would fail its whole batch.
+    pub empty: usize,
     /// Entries whose vector was made from other text (or that have more than one row).
     pub stale: usize,
     /// Entries embedded and written (on a dry run: 0).
@@ -160,6 +163,10 @@ pub fn reindex_memories(
     let mut report = MemoryReindexReport::default();
     let mut todo: Vec<&(String, String)> = Vec::new();
     for entry in entries {
+        if entry.1.trim().is_empty() {
+            report.empty += 1;
+            continue;
+        }
         match rows.get(&entry.0) {
             None => {
                 report.missing += 1;
@@ -444,6 +451,31 @@ mod reindex_memories_tests {
         let report = reindex_memories(&db, &Fake, &[], false, RUN).unwrap();
         assert_eq!(report.orphans, 1);
         assert_eq!(rows(&db), entries(&[("unread", "text")]));
+    }
+
+    /// An entry with empty text is skipped, not sent: providers refuse empty input, and one in a
+    /// batch would fail every entry in it.
+    #[test]
+    fn empty_entries_are_skipped_not_sent() {
+        struct RefusesEmpty;
+        impl EmbeddingEngine for RefusesEmpty {
+            fn embed(&self, t: &str) -> Result<Vec<f32>, EmbedError> {
+                if t.trim().is_empty() { Err(EmbedError::ApiError("empty input".into())) } else { Ok(vec![1.0]) }
+            }
+            fn embed_batch(&self, ts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
+                ts.iter().map(|t| self.embed(t)).collect()
+            }
+            fn dimensions(&self) -> usize { 1 }
+            fn model_id(&self) -> &str { "fake" }
+            fn provider_name(&self) -> &str { "test" }
+            fn is_available(&self) -> bool { true }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("memory.db");
+        let live = entries(&[("a", "one"), ("blank", "  "), ("empty", ""), ("b", "two")]);
+        let report = reindex_memories(&db, &RefusesEmpty, &live, true, RUN).unwrap();
+        assert_eq!((report.empty, report.missing, report.embedded, report.failed), (2, 2, 2, 0));
+        assert_eq!(rows(&db), entries(&[("a", "one"), ("b", "two")]));
     }
 
     /// `all` re-embeds current entries too.
