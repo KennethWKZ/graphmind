@@ -876,3 +876,24 @@ fn all_entries_covers_every_file_and_flags_unparsed_lines() {
     assert_eq!(entries.len(), 2);
     assert!(!complete, "a line this version can't parse makes the read incomplete");
 }
+
+/// An update whose content is empty or whitespace only is refused, and the entry keeps its text
+/// and tags: a blanked entry would still be injected by recall, matched on its tags.
+#[test]
+fn update_refuses_empty_content() {
+    use graphmind_memory::store::MemoryUpdate;
+    let (store, _dir) = make_store();
+    let entry = store.add("deploys run from a clean checkout of main", AddOptions { tags: vec!["deploy".into()], ..AddOptions::default() }).unwrap();
+    for blank in ["", "   ", "\n\t "] {
+        let err = store.update(&entry.id, None, MemoryUpdate { content: Some(blank.into()), ..Default::default() }).unwrap_err();
+        assert_eq!(err, MemoryError::EmptyContent, "{blank:?}");
+        let err = store
+            .update(&entry.id, None, MemoryUpdate { content: Some(blank.into()), tags: Some(vec!["other".into()]), ..Default::default() })
+            .unwrap_err();
+        assert_eq!(err, MemoryError::EmptyContent, "a blank content refuses the whole edit, tags included");
+    }
+    let kept = store.get(&entry.id, None).unwrap();
+    assert_eq!(kept.content, "deploys run from a clean checkout of main");
+    assert_eq!(kept.tags, ["deploy"]);
+    assert!(store.update(&entry.id, None, MemoryUpdate { content: Some("  padded but real  ".into()), ..Default::default() }).is_ok());
+}
