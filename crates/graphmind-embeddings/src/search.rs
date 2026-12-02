@@ -122,8 +122,9 @@ pub fn forget_memories(db_path: &Path, ids: &[String]) -> usize {
 pub struct MemoryReindexReport {
     /// Entries with no vector.
     pub missing: usize,
-    /// Entries with empty (or whitespace-only) text: skipped, since providers refuse empty input
-    /// and one would fail its whole batch.
+    /// Entries with empty (or whitespace-only) text: not sent, since providers refuse empty input
+    /// and one would fail its whole batch. A vector left from their earlier text is deleted with
+    /// the orphans: it still holds that text.
     pub empty: usize,
     /// Entries whose vector was made from other text (or that have more than one row).
     pub stale: usize,
@@ -162,9 +163,13 @@ pub fn reindex_memories(
 
     let mut report = MemoryReindexReport::default();
     let mut todo: Vec<&(String, String)> = Vec::new();
+    let mut emptied: Vec<String> = Vec::new();
     for entry in entries {
         if entry.1.trim().is_empty() {
             report.empty += 1;
+            if rows.contains_key(&entry.0) {
+                emptied.push(entry.0.clone());
+            }
             continue;
         }
         match rows.get(&entry.0) {
@@ -226,6 +231,7 @@ pub fn reindex_memories(
     if entries_complete && !orphans.is_empty() {
         store.delete_symbols(&orphans)?;
     }
+    store.delete_symbols(&emptied)?;
     report.free_pages_before = store.free_pages()?;
     report.free_pages_after = store.compact()?;
     Ok(report)
@@ -472,10 +478,11 @@ mod reindex_memories_tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("memory.db");
+        assert!(reindex_memory(&db, &RefusesEmpty, "empty", "text from before it was emptied"));
         let live = entries(&[("a", "one"), ("blank", "  "), ("empty", ""), ("b", "two")]);
         let report = reindex_memories(&db, &RefusesEmpty, &live, true, RUN).unwrap();
         assert_eq!((report.empty, report.missing, report.embedded, report.failed), (2, 2, 2, 0));
-        assert_eq!(rows(&db), entries(&[("a", "one"), ("b", "two")]));
+        assert_eq!(rows(&db), entries(&[("a", "one"), ("b", "two")]), "an emptied entry's old vector and text go");
     }
 
     /// `all` re-embeds current entries too.
