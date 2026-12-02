@@ -443,7 +443,7 @@ pub fn show(id: &str, slug: Option<&str>) {
 /// Re-embed an edited entry when an embedding engine is configured, so semantic search ranks it by
 /// its new text (best-effort, like the MCP tools).
 fn reindex(id: &str, text: &str) {
-    if let Some(engine) = graphmind_embeddings::factory::engine_from_config(&graphmind_config::load_config().embedding) {
+    if let Some(engine) = graphmind_embeddings::factory::memory_engine_from_config(&graphmind_config::load_config()) {
         graphmind_embeddings::search::reindex_memory(&paths::memory_embedding_db_path(), engine.as_ref(), id, text);
     }
 }
@@ -487,6 +487,35 @@ fn forget(ids: &[String]) {
     graphmind_embeddings::search::forget_memories(&paths::memory_embedding_db_path(), ids);
 }
 
+/// `memory reindex` with `memory.embed: false`: nothing is embedded; the memory vectors earlier
+/// builds stored (with the memories' text) are deleted and the file compacted.
+fn purge_memory_vectors(dry_run: bool) {
+    let db = paths::memory_embedding_db_path();
+    if dry_run {
+        let n = if db.exists() {
+            graphmind_embeddings::store::EmbeddingStore::open(&db)
+                .and_then(|s| s.all())
+                .map(|rows| rows.iter().filter(|r| r.symbol_kind == "memory").count())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        println!("{} Memory reindex (dry-run: nothing changed):", "OK".green().bold());
+        println!("  memory.embed is false: nothing to embed; {n} stored memory vectors to delete");
+        return;
+    }
+    match graphmind_embeddings::search::purge_memories(&db) {
+        Ok(n) => {
+            println!("{} Memory reindex:", "OK".green().bold());
+            println!("  memory.embed is false: nothing embedded; {n} stored memory vectors deleted, file compacted");
+        }
+        Err(e) => {
+            eprintln!("{} embeddings file: {e}", "Error:".red().bold());
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Entries per embedding call in `memory reindex`: small enough that a failed call loses little,
 /// large enough that a full reindex is a handful of calls.
 const REINDEX_BATCH: usize = 64;
@@ -495,7 +524,12 @@ const REINDEX_BATCH: usize = 64;
 /// entry), delete vectors whose entry is gone, and compact the file so deleted text doesn't stay
 /// in its free pages. Prints counts only, never entry text. Exits 1 when an embedding failed.
 pub fn reindex_all(all: bool, dry_run: bool) {
-    let Some(engine) = graphmind_embeddings::factory::engine_from_config(&graphmind_config::load_config().embedding) else {
+    let config = graphmind_config::load_config();
+    if !config.memory.embeds() {
+        purge_memory_vectors(dry_run);
+        return;
+    }
+    let Some(engine) = graphmind_embeddings::factory::engine_from_config(&config.embedding) else {
         eprintln!("{} no embedding engine is configured (embedding.mode); nothing to index", "Error:".red().bold());
         std::process::exit(1);
     };
