@@ -519,6 +519,9 @@ pub fn reindex_all(all: bool, dry_run: bool) {
     let mode = if dry_run { " (dry-run: nothing changed)" } else { "" };
     println!("{} Memory reindex{mode}:", "OK".green().bold());
     println!("  {} entries, {} without a vector, {} with a stale one", pairs.len(), report.missing, report.stale);
+    if report.empty > 0 {
+        println!("  {} with empty text skipped (nothing to embed; `memory show` or `memory delete` them)", report.empty);
+    }
     if !dry_run {
         println!("  {} embedded with {}, {} failed", report.embedded, engine.model_id(), report.failed);
     }
