@@ -9,6 +9,9 @@ Releases before 0.3.0: see [GitHub releases](https://github.com/aouicher/graphmi
 
 - **Agents pick the cheapest tool for the question instead of graphmind first.** The instructions graphmind installs (setup's global block, the `graphmind sync` section, the `/gm` skill, the hooks and the MCP server) no longer send every lookup through the graph: memory and ADRs for "why is it like this", `rg` for exact strings, `gm_search` for vague searches with no names to grep for, `gm_fn` for callers and blast radius. Memory advice now asks for one fact with its identifiers, an update instead of a contradicting fact, and priority only for the few facts every session needs. An unedited copy of the old global block is replaced on the next `graphmind setup`; an edited one is kept. Thanks @KennethWKZ. The PreToolUse hook reminds instead of refusing a grep for a symbol the graph knows; `echo deny > ~/.graphmind/search-hook-mode` restores the refusal.
 
+### Fixed
+- **The search hook works in a project checked out under a temporary folder.** It leaves searches in third-party and scratch folders (`node_modules`, `vendor`, `tmp`, `/tmp`…) to grep, but it matched whole paths, so in a project that itself sits under `/tmp`, `/private/var/folders` or a `tmp` folder no search was ever checked for a code symbol. Inside a registered project, only the part of the path below its root counts now. New: `graphmind which --path` prints the current project's root folder.
+
 ## [0.3.24] - 2026-12-06
 
 ### Added
