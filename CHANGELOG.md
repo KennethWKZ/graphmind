@@ -11,6 +11,7 @@ Releases before 0.3.0: see [GitHub releases](https://github.com/aouicher/graphmi
 
 ### Fixed
 - **`graphmind setup` rewrites `~/.claude/settings.json` only when its hook entries change.** Every run used to write the whole file back, reformatted and with no backup. Now a run with nothing to change leaves it byte-identical, and a change backs it up first (`settings.json.<timestamp>.bak`), like the MCP configs.
+- **Setup keeps the key order of the JSON files it edits.** A changed `settings.json`, `~/.claude.json` or other MCP config came back with its keys sorted. The key order of graphmind's own JSON output follows the code now instead of the alphabet; `graphmind config` still lists projects by slug.
 - **The search hook works in a project checked out under a temporary folder.** It leaves searches in third-party and scratch folders (`node_modules`, `vendor`, `tmp`, `/tmp`…) to grep, but it matched whole paths, so in a project that itself sits under `/tmp`, `/private/var/folders` or a `tmp` folder no search was ever checked for a code symbol. Inside a registered project, only the part of the path below its root counts now. New: `graphmind which --path` prints the current project's root folder.
 
 ## [0.3.26] - 2026-12-07

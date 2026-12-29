@@ -459,6 +459,14 @@ fn setup_backs_settings_json_up_before_changing_it() {
     assert_eq!(backups(&path), [HAND_WRITTEN_SETTINGS.as_bytes()]);
 }
 
+#[test]
+fn setup_keeps_the_key_order_of_settings_json() {
+    let env = CliTestEnv::new();
+    let settings = read_json(&settings_after_setup(&env));
+    let keys: Vec<_> = settings.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["zeta", "model", "hooks", "alpha"]);
+}
+
 /// Another tool's hook after graphmind's, or graphmind's entry in another key order, is no change.
 #[test]
 fn setup_with_nothing_to_change_leaves_settings_json_byte_identical() {

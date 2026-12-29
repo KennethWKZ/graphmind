@@ -24,11 +24,12 @@ pub fn run() {
 /// endpoint (scheme, host and port only), the memory settings, and each project's path. Never the
 /// API keys or the licence.
 pub fn public_view(config: &GlobalConfig) -> Value {
-    let projects: Map<String, Value> = config
+    let mut projects: Map<String, Value> = config
         .projects
         .iter()
         .map(|(slug, p)| (slug.clone(), json!({ "path": p.path })))
         .collect();
+    projects.sort_keys();
     json!({
         "embedding": {
             "mode": config.embedding.mode,
@@ -59,6 +60,19 @@ fn origin(url: &str) -> String {
 mod tests {
     use super::*;
     use graphmind_config::{EmbeddingMode, ProjectConfig};
+
+    #[test]
+    fn lists_projects_by_slug() {
+        let mut config = GlobalConfig::default();
+        let slugs = ["delta", "alpha", "echo", "charlie", "bravo"];
+        for slug in slugs {
+            let project = json!({ "path": "/p", "slug": slug, "registered": "", "last_build": null, "auto_watch": false, "languages": [], "exclude": [] });
+            config.projects.insert(slug.into(), serde_json::from_value(project).unwrap());
+        }
+        let view = public_view(&config);
+        let listed: Vec<_> = view["projects"].as_object().unwrap().keys().collect();
+        assert_eq!(listed, ["alpha", "bravo", "charlie", "delta", "echo"]);
+    }
 
     #[test]
     fn keeps_api_keys_and_url_secrets_out() {
